@@ -33,7 +33,8 @@ export function migrationProblems(plan: LegacyPlan): string[] {
 	return out;
 }
 
-export function migrateLegacyHomes(): { moved: LegacyMove[]; errors: string[] } {
+/** `errors` has a line for each conflict too; more errors than conflicts means a move failed. */
+export function migrateLegacyHomes(): { moved: LegacyMove[]; conflicts: LegacyMove[]; errors: string[] } {
 	const moved: LegacyMove[] = [];
 	const plan = planLegacyMigrations();
 	const errors = migrationProblems(plan);
@@ -54,5 +55,5 @@ export function migrateLegacyHomes(): { moved: LegacyMove[]; errors: string[] } 
 		moved.push({ from, to });
 		if (canRecord) saveManifest(root, manifest);
 	}
-	return { moved, errors };
+	return { moved, conflicts: plan.conflicts, errors };
 }

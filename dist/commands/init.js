@@ -177,24 +177,18 @@ export async function runInit(opts) {
     // migration, no bin copy, no manifest) and resolve harnesses without
     // prompts.
     if (opts.print) {
-        previewLegacyHomes();
         const resolved = resolveHarnessesForPrint(opts.harnesses);
         if (typeof resolved === "string") {
             console.error(resolved);
             return 2;
         }
+        if (resolved.includes("claude-code"))
+            previewLegacyHomes();
         printPlan(resolved, root, opts.mcp);
         return 0;
     }
-    // 3. Adopt any legacy memory homes first, so install sees the final layout.
-    const mig = migrateLegacyHomes();
-    for (const m of mig.moved)
-        console.log(`moved ${m.from} → ${m.to}`);
-    for (const e of mig.errors)
-        console.error(e);
-    if (mig.errors.length > 0)
-        return 1;
-    // 4. Resolve the harness list: flag > interactive pick over detected.
+    // 3. Resolve the harness list: flag > interactive pick over detected. This
+    // comes before the migration: an init that installs nothing must move nothing.
     const resolved = await resolveHarnesses(opts);
     if (typeof resolved === "string") {
         console.error(resolved);
@@ -204,6 +198,21 @@ export async function runInit(opts) {
     if (names.length === 0) {
         console.log("no harnesses selected — nothing to do");
         return 0;
+    }
+    // 4. Adopt legacy memory homes, so install sees the final layout. They are the
+    // folders Claude Code keeps its own auto memory in: unless Claude Code gets
+    // wired to the shared home, moving them only takes its memory away (a separate
+    // `agent-memory migrate` still can).
+    if (names.includes("claude-code")) {
+        const mig = migrateLegacyHomes();
+        for (const m of mig.moved)
+            console.log(`moved ${m.from} → ${m.to}`);
+        for (const e of mig.errors)
+            console.error(e);
+        // A conflict leaves both homes alone and must not stop init: Claude Code
+        // recreates its folder with the next thing it saves, and upgrades re-run init.
+        if (mig.errors.length > mig.conflicts.length)
+            return 1;
     }
     // 5. Ensure the cwd's memory home exists BEFORE wiring: the memory tool and
     // capture/handoff guard on its existence — without it fresh installs no-op

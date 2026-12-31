@@ -280,6 +280,52 @@ test("init with a CORRUPT manifest aborts before moving any legacy home (no side
 	assert.equal(readFileSync(join(root, "install-manifest.json"), "utf-8"), "{ not valid json");
 });
 
+/** A home where Claude Code has saved auto memory for one project. */
+function withClaudeMemory() {
+	const home = mkdtempSync(join(tmpdir(), "hm-init-"));
+	const memory = join(home, ".claude", "projects", "-p1", "memory");
+	mkdirSync(memory, { recursive: true });
+	writeFileSync(join(memory, "MEMORY.md"), "# mine\n", "utf-8");
+	const root = join(home, ".agent-memory");
+	const env = { ...process.env, HOME: home, USERPROFILE: home, AGENT_MEMORY_HOME: root };
+	const init = (args: string[], input = "") => spawnSync(process.execPath, [CLI, "init", ...args], { env, encoding: "utf-8", input });
+	return { home, memory, moved: join(root, "projects", "-p1", "memory"), init };
+}
+
+test("init that installs nothing moves nothing: unknown harness, or no harness picked", () => {
+	const { home, init } = withClaudeMemory();
+	const before = snapshot(home);
+	assert.equal(init(["--harnesses=claude", "--yes"]).status, 2); // typo for claude-code
+	assert.deepEqual(snapshot(home), before);
+	const none = init([], "n\n");
+	assert.equal(none.status, 0);
+	assert.match(none.stdout, /nothing to do/);
+	assert.deepEqual(snapshot(home), before);
+});
+
+test("init moves Claude Code's memory only when it wires Claude Code", () => {
+	const { memory, moved, init } = withClaudeMemory();
+	assert.equal(init(["--harnesses=codex", "--print"]).stdout.includes("would move"), false);
+	assert.equal(init(["--harnesses=codex", "--yes"]).status, 0);
+	assert.ok(existsSync(join(memory, "MEMORY.md")), "Claude Code is not wired, so its memory has to stay");
+	assert.equal(init(["--harnesses=claude-code", "--yes"]).status, 0);
+	assert.ok(existsSync(join(moved, "MEMORY.md")));
+	assert.equal(existsSync(memory), false);
+});
+
+test("init can be re-run after Claude Code recreated its memory folder; both homes stay as they are", () => {
+	const { memory, moved, init } = withClaudeMemory();
+	assert.equal(init(["--harnesses=claude-code", "--yes"]).status, 0);
+	mkdirSync(memory, { recursive: true });
+	writeFileSync(join(memory, "MEMORY.md"), "# saved later\n", "utf-8");
+	const again = init(["--harnesses=claude-code", "--yes"]);
+	assert.equal(again.status, 0, again.stderr);
+	assert.match(again.stderr, /both homes exist/);
+	assert.match(again.stdout, /agent-memory installed for: claude-code/);
+	assert.equal(readFileSync(join(memory, "MEMORY.md"), "utf-8"), "# saved later\n");
+	assert.equal(readFileSync(join(moved, "MEMORY.md"), "utf-8"), "# mine\n");
+});
+
 test("init creates the memory home for the cwd (loop tools guard on its existence); --print creates nothing", () => {
 	const { home, root, env } = t();
 	const slugOfCwd = slug(canonicalProjectDir(process.cwd()));

@@ -31,6 +31,7 @@ export function migrationProblems(plan) {
         out.push(`both homes exist: ${c.from} and ${c.to} — resolve manually`);
     return out;
 }
+/** `errors` has a line for each conflict too; more errors than conflicts means a move failed. */
 export function migrateLegacyHomes() {
     const moved = [];
     const plan = planLegacyMigrations();
@@ -53,5 +54,5 @@ export function migrateLegacyHomes() {
         if (canRecord)
             saveManifest(root, manifest);
     }
-    return { moved, errors };
+    return { moved, conflicts: plan.conflicts, errors };
 }
