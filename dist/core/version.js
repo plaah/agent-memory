@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 let cached = null;
-/** Read package version from package.json (cached, fallback "0.5.0"). */
+/** Read package version from package.json (cached, fallback "0.5.1"). */
 export function packageVersion() {
     if (cached)
         return cached;
@@ -12,5 +12,5 @@ export function packageVersion() {
         }
         catch { }
     }
-    return (cached = "0.5.0");
+    return (cached = "0.5.1");
 }

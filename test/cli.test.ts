@@ -243,10 +243,10 @@ test("bare invocation prints usage (agent-memory) and exits 0", () => {
 	assert.ok(!r.stdout.includes("usage: harness-memory"));
 });
 
-test("package.json: @plaah/agent-memory 0.5.0, engines >=20, typebox optional peer", () => {
+test("package.json: @plaah/agent-memory 0.5.1, engines >=20, typebox optional peer", () => {
 	const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf-8"));
 	assert.equal(pkg.name, "@plaah/agent-memory");
-	assert.equal(pkg.version, "0.5.0");
+	assert.equal(pkg.version, "0.5.1");
 	assert.equal(pkg.mcpName, "io.github.plaah/agent-memory");
 	assert.deepEqual(pkg.bin, { "agent-memory": "dist/cli.js" });
 	assert.equal(pkg.engines.node, ">=20");
