@@ -1,50 +1,69 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromAntigravityPostToolUse, fromAntigravityStop, fromAntigravitySuccess, fromClaudePostToolUse, fromClaudeSessionEnd } from "../src/core/payloads.ts";
+import { normalizeSignature } from "../src/core/classify.ts";
+import { fromAntigravityPostToolUse, fromAntigravityStop, fromAntigravitySuccess, fromClaudePostToolUseFailure, fromClaudeSessionEnd } from "../src/core/payloads.ts";
 
-// Fixture mirrors the Claude Code PostToolUse hook payload shape: snake_case
-// envelope (session_id, hook_event_name), camelCase tool_response. Headless
-// probe was impossible (project/--settings hooks never register in `claude -p`
-// — see task-9-report), so the mapping defensively accepts BOTH `exitCode`
-// and `exit_code`; this fixture uses the camelCase candidate.
+// Recorded from Claude Code 2.1.358 (`claude -p … --settings hooks.json`); paths and ids replaced.
 const CC_PAYLOAD = {
 	session_id: "ccs1",
+	transcript_path: "/home/u/.claude/projects/-proj/ccs1.jsonl",
 	cwd: "/proj",
-	hook_event_name: "PostToolUse",
+	permission_mode: "default",
+	hook_event_name: "PostToolUseFailure",
 	tool_name: "Bash",
-	tool_input: { command: "npm test" },
-	tool_response: { stdout: "", stderr: "FAIL a\nAssertionError", exitCode: 1 },
+	tool_input: { command: "npm test", description: "Run the tests" },
+	tool_use_id: "toolu_01",
+	error: "Exit code 1\nwarning first\nTypeError: Cannot read properties of undefined (reading 'map')",
+	is_interrupt: false,
+	duration_ms: 223,
 };
 
-test("fromClaudePostToolUse maps a failing bash call to a FailureEvent", () => {
-	const ev = fromClaudePostToolUse(CC_PAYLOAD)!;
+test("fromClaudePostToolUseFailure maps a failing Bash call to a FailureEvent", () => {
+	const ev = fromClaudePostToolUseFailure(CC_PAYLOAD)!;
 	assert.equal(ev.exitCode, 1);
 	assert.equal(ev.command, "npm test");
 	assert.equal(ev.isError, true);
-	assert.match(ev.outputTail, /AssertionError/);
+	assert.equal(ev.outputTail, "warning first\nTypeError: Cannot read properties of undefined (reading 'map')");
 	assert.equal(ev.harness, "claude-code");
 	assert.equal(ev.sessionId, "ccs1");
 	assert.equal(ev.tool, "bash");
 	assert.equal(ev.cwd, "/proj");
 });
 
-test("fromClaudePostToolUse returns null for success and for non-bash tools", () => {
-	assert.equal(fromClaudePostToolUse({ ...CC_PAYLOAD, tool_response: { stdout: "ok", stderr: "", exitCode: 0 } }), null);
-	assert.equal(fromClaudePostToolUse({ ...CC_PAYLOAD, tool_name: "Read", tool_response: {} }), null);
+test("fromClaudePostToolUseFailure maps PowerShell, and an error without an exit code", () => {
+	const ps = fromClaudePostToolUseFailure({ ...CC_PAYLOAD, tool_name: "PowerShell", error: "Exit code 4\nps-fail" })!;
+	assert.equal(ps.tool, "powershell");
+	assert.equal(ps.exitCode, 4);
+	const noShell = fromClaudePostToolUseFailure({ ...CC_PAYLOAD, error: "spawn bash ENOENT" })!;
+	assert.equal(noShell.exitCode, undefined);
+	assert.equal(noShell.outputTail, "spawn bash ENOENT");
 });
 
-test("fromClaudePostToolUse accepts snake_case exit_code and interrupted tool responses", () => {
-	const snake = fromClaudePostToolUse({ ...CC_PAYLOAD, tool_response: { stdout: "boom", stderr: "", exit_code: 2 } })!;
-	assert.equal(snake.exitCode, 2);
-	const interrupted = fromClaudePostToolUse({ ...CC_PAYLOAD, tool_response: { stdout: "x", stderr: "", exitCode: 0, interrupted: true } })!;
-	assert.equal(interrupted.exitCode, 0);
+test("fromClaudePostToolUseFailure: a timeout is recognizable by its command", () => {
+	const ev = fromClaudePostToolUseFailure({ ...CC_PAYLOAD, error: "Exit code 143\nCommand timed out after 2m 0s\nstarted" })!;
+	assert.equal(ev.exitCode, 143);
+	assert.equal(normalizeSignature(ev.outputTail), "command timed out after 2m 0s: npm test");
+	const withError = fromClaudePostToolUseFailure({ ...CC_PAYLOAD, error: "Exit code 143\nCommand timed out after 2m 0s\nError: port 3000 in use" })!;
+	assert.equal(normalizeSignature(withError.outputTail), "error: port # in use");
 });
 
-test("fromClaudePostToolUse is fail-open on junk shapes", () => {
-	assert.equal(fromClaudePostToolUse(null), null);
-	assert.equal(fromClaudePostToolUse(42), null);
-	// no response info at all → not failure-shaped (exitCode undefined, not interrupted)
-	assert.equal(fromClaudePostToolUse({ tool_name: "Bash" }), null);
+test("fromClaudePostToolUseFailure returns null when there is nothing to learn from", () => {
+	for (const [why, p] of [
+		["silent failure", { ...CC_PAYLOAD, error: "Exit code 5" }],
+		["silent failure, as Claude Code words it", { ...CC_PAYLOAD, error: "Exit code 3\n\n\n(Bash returned no output)" }],
+		["interrupted by the user", { ...CC_PAYLOAD, is_interrupt: true }],
+		["another tool", { ...CC_PAYLOAD, tool_name: "Edit" }],
+		["a PostToolUse payload (the command succeeded)", { ...CC_PAYLOAD, hook_event_name: "PostToolUse", error: undefined, tool_response: { stdout: "ok", stderr: "", interrupted: false, isImage: false } }],
+	] as const) {
+		assert.equal(fromClaudePostToolUseFailure(p), null, why);
+	}
+});
+
+test("fromClaudePostToolUseFailure is fail-open on junk shapes", () => {
+	assert.equal(fromClaudePostToolUseFailure(null), null);
+	assert.equal(fromClaudePostToolUseFailure(42), null);
+	assert.equal(fromClaudePostToolUseFailure({}), null);
+	assert.equal(fromClaudePostToolUseFailure({ tool_name: "Bash" }), null);
 });
 
 test("fromClaudeSessionEnd maps id/cwd/reason", () => {
@@ -137,7 +156,7 @@ test("fromAntigravitySuccess returns null for failures, non-run_command, missing
 });
 
 test("empty string session_id / conversationId defaults to 'unknown' consistently", () => {
-	const cc = fromClaudePostToolUse({ ...CC_PAYLOAD, session_id: "" })!;
+	const cc = fromClaudePostToolUseFailure({ ...CC_PAYLOAD, session_id: "" })!;
 	assert.equal(cc.sessionId, "unknown");
 	const agFail = fromAntigravityPostToolUse({ ...AGY_PAYLOAD, conversationId: "" })!;
 	assert.equal(agFail.sessionId, "unknown");

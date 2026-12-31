@@ -5,25 +5,31 @@ function nonEmptyId(v: unknown): string {
 	return typeof v === "string" && v ? v : v !== undefined && v !== null && String(v) ? String(v) : "unknown";
 }
 
-// Claude Code PostToolUse payload (probing headless `claude -p` is impossible:
-// hooks from project settings / --settings never register there). Defensive on
-// the only field whose name we could not verify: the exit code arrives as
-// camelCase `exitCode` or snake_case `exit_code` depending on version.
-export function fromClaudePostToolUse(p: any): FailureEvent | null {
-	if (!p || p.tool_name !== "Bash") return null;
-	const tr = p.tool_response ?? {};
-	const exitCode = typeof tr.exitCode === "number" ? tr.exitCode : typeof tr.exit_code === "number" ? tr.exit_code : undefined;
-	const out = [tr.stderr, tr.stdout].filter((s) => typeof s === "string" && s).join("\n");
-	const failed = (exitCode ?? 0) !== 0 || tr.interrupted === true;
-	if (!failed) return null;
+/**
+ * Claude Code PostToolUseFailure payload. PostToolUse only fires for commands that
+ * succeed; one that exits non-zero arrives here, as `error`: "Exit code N" on the
+ * first line, then stdout and stderr interleaved (at most ~10,000 characters).
+ * Payloads can be recorded with a hook that runs `cat >> payloads.jsonl` and
+ *   claude -p "Run with Bash: exit 3" --setting-sources "" --settings hooks.json --allowedTools Bash
+ */
+export function fromClaudePostToolUseFailure(p: any): FailureEvent | null {
+	if (!p || (p.tool_name !== "Bash" && p.tool_name !== "PowerShell")) return null;
+	if (typeof p.error !== "string" || p.is_interrupt === true) return null;
+	const [firstLine, code] = p.error.match(/^Exit code (\d+)\s*/) ?? ["", undefined];
+	const output = p.error.slice(firstLine.length).trim();
+	// a silent failure (`cmd /c exit 5`) has nothing to recognize it by later
+	if (!output || output === `(${p.tool_name} returned no output)`) return null;
+	const command = typeof p.tool_input?.command === "string" ? p.tool_input.command : undefined;
+	const [, timeout, rest] = output.match(/^(Command timed out after [^\n]*)\n?([\s\S]*)$/) ?? [];
 	return {
 		harness: "claude-code",
 		sessionId: nonEmptyId(p.session_id),
-		tool: "bash",
-		command: typeof p.tool_input?.command === "string" ? p.tool_input.command : undefined,
+		tool: p.tool_name.toLowerCase(),
+		command,
 		isError: true,
-		exitCode,
-		outputTail: out.slice(-4096),
+		exitCode: code === undefined ? undefined : Number(code),
+		// Claude Code puts the timeout first; the signature falls back to the last line, so name it there
+		outputTail: timeout ? `${rest}\n${timeout}: ${command ?? ""}`.trim() : output,
 		cwd: String(p.cwd ?? ""),
 		branch: "",
 		ts: new Date().toISOString(),

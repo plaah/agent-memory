@@ -258,9 +258,9 @@ test("capture/handoff --harness=claude-code map the raw hook payload; null maps 
 	seedMemory(root);
 	const env = envFor(root);
 	const ccPayload = JSON.stringify({
-		session_id: "s1", cwd: "/p", hook_event_name: "PostToolUse",
+		session_id: "s1", cwd: "/p", hook_event_name: "PostToolUseFailure",
 		tool_name: "Bash", tool_input: { command: "npm test" },
-		tool_response: { stdout: "", stderr: "FAIL a\nAssertionError", exitCode: 1 },
+		error: "Exit code 1\nFAIL a\nAssertionError", is_interrupt: false,
 	});
 	const scratch = join(root, "projects", "-p", "memory", "scratchpad", "s1.md");
 
@@ -285,7 +285,7 @@ test("capture/handoff --harness=claude-code map the raw hook payload; null maps 
 	assert.match(readFileSync(r.stdout.trim(), "utf-8"), /# Session handoff/);
 });
 
-test("capture --harness=claude-code prints PostToolUse recall JSON on signature hit", () => {
+test("capture --harness=claude-code prints PostToolUseFailure recall JSON on signature hit", () => {
 	const root = mkdtempSync(join(tmpdir(), "hm-recall-"));
 	seedMemory(root);
 	// memory home seeded via seedMemory lives at <root>/projects/-p/memory
@@ -294,13 +294,13 @@ test("capture --harness=claude-code prints PostToolUse recall JSON on signature 
 	const payload = JSON.stringify({
 		session_id: "s1", tool_name: "Bash", cwd: "/p",
 		tool_input: { command: "node build.js" },
-		tool_response: { stdout: "", stderr: "error: EMFILE: too many open files at 1", exitCode: 1 },
+		error: "Exit code 1\nerror: EMFILE: too many open files at 1",
 	});
 	const r = spawnSync(process.execPath, [CLI, "capture", "--harness=claude-code"],
 		{ env: envFor(root), input: payload, encoding: "utf-8" });
 	assert.equal(r.status, 0);
 	const out = JSON.parse(r.stdout);
-	assert.equal(out.hookSpecificOutput.hookEventName, "PostToolUse");
+	assert.equal(out.hookSpecificOutput.hookEventName, "PostToolUseFailure"); // Claude Code ignores a mismatch
 	assert.ok(out.hookSpecificOutput.additionalContext.startsWith("Known fix"));
 	// The failure was still captured:
 	assert.ok(readFileSync(join(root, "projects", "-p", "memory", "scratchpad", "s1.md"), "utf-8").includes("emfile"));
@@ -312,7 +312,7 @@ test("capture --harness=claude-code prints NOTHING when recall has no hit", () =
 	const payload = JSON.stringify({
 		session_id: "s1", tool_name: "Bash", cwd: "/p",
 		tool_input: { command: "x" },
-		tool_response: { stdout: "", stderr: "error: something novel entirely", exitCode: 1 },
+		error: "Exit code 1\nerror: something novel entirely",
 	});
 	const r = spawnSync(process.execPath, [CLI, "capture", "--harness=claude-code"],
 		{ env: envFor(root), input: payload, encoding: "utf-8" });
@@ -512,7 +512,7 @@ test("hooks do not create debug.log when AGENT_MEMORY_DEBUG is unset or '0'", ()
 	spawnSync(process.execPath, [CLI, "session-start"], { env: { ...envUnset, CLAUDE_PROJECT_DIR: "/p" }, encoding: "utf-8" });
 	spawnSync(process.execPath, [CLI, "capture", "--harness=claude-code"], {
 		env: envUnset,
-		input: JSON.stringify({ session_id: "s1", cwd: "/p", tool_name: "Bash", tool_response: { exitCode: 1, stderr: "FAIL" } }),
+		input: JSON.stringify({ session_id: "s1", cwd: "/p", tool_name: "Bash", error: "Exit code 1\nFAIL" }),
 		encoding: "utf-8",
 	});
 	assert.equal(existsSync(logPath), false);
@@ -567,7 +567,7 @@ test("AGENT_MEMORY_DEBUG=1 traces hooks (redacted) and debug-tail --lines=2/--js
 			cwd: "/p",
 			tool_name: "Bash",
 			tool_input: { command: "curl -H 'Bearer secretBearer123' token=secretTok456" },
-			tool_response: { exitCode: 1, stderr: "FAIL sk-proj-secretKey987654" },
+			error: "Exit code 1\nFAIL sk-proj-secretKey987654",
 		}),
 		encoding: "utf-8",
 	});
@@ -823,14 +823,14 @@ test("capture recall searches global memory after project memory, deduplicates, 
 		tool_name: "Bash",
 		cwd: "/p",
 		tool_input: { command: "node build.js" },
-		tool_response: { stdout: "", stderr: "error: EMFILE: too many open files at 1", exitCode: 1 },
+		error: "Exit code 1\nerror: EMFILE: too many open files at 1",
 	});
 
 	// Global-only hit (no project match)
 	const r1 = spawnSync(process.execPath, [CLI, "capture", "--harness=claude-code"], { env: envFor(root), input: payload, encoding: "utf-8" });
 	assert.equal(r1.status, 0);
 	const out1 = JSON.parse(r1.stdout);
-	assert.equal(out1.hookSpecificOutput.hookEventName, "PostToolUse");
+	assert.equal(out1.hookSpecificOutput.hookEventName, "PostToolUseFailure");
 	assert.ok(out1.hookSpecificOutput.additionalContext.includes("global-tools.md"));
 
 	// Add identical hit in project memory + second distinct project hit -> deduped, capped at 2 (project wins)

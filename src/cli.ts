@@ -10,7 +10,7 @@ import { searchTopicsAcross } from "./core/search.ts";
 import { appendMemoryFile, readMemoryContext, readMemoryFile, writeMemoryFile } from "./core/store.ts";
 import { normalizeSignature, redact } from "./core/classify.ts";
 import { writeHandoff } from "./core/handoff.ts";
-import { fromAntigravityPostToolUse, fromAntigravityStop, fromAntigravitySuccess, fromClaudePostToolUse, fromClaudeSessionEnd } from "./core/payloads.ts";
+import { fromAntigravityPostToolUse, fromAntigravityStop, fromAntigravitySuccess, fromClaudePostToolUseFailure, fromClaudeSessionEnd } from "./core/payloads.ts";
 import { migrateLegacyHomes } from "./core/migrate.ts";
 import { debugTrace, readDebugTail } from "./core/debug.ts";
 import { runInit } from "./commands/init.ts";
@@ -276,7 +276,7 @@ async function main(): Promise<number> {
 				const keys = objectKeys(parsed);
 				let ev = parsed as import("./core/classify.ts").FailureEvent;
 				if (isClaudeCode) {
-					const mapped = fromClaudePostToolUse(parsed);
+					const mapped = fromClaudePostToolUseFailure(parsed);
 					if (!mapped) {
 						debugTrace("capture", { harness, keys, mapped: null, note: "not failure-shaped" });
 						return 0; // not failure-shaped → nothing to capture
@@ -350,7 +350,7 @@ async function main(): Promise<number> {
 					return 0;
 				}
 				if (recallMsg) {
-					console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: recallMsg } }));
+					console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: isClaudeCode ? "PostToolUseFailure" : "PostToolUse", additionalContext: recallMsg } }));
 				}
 				const recalled = Boolean(recallMsg);
 				debugTrace("capture", {

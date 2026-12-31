@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync, readdi
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { install, remove, checks, detect, commandsIn, commandString } from "../src/harnesses/claude-code.ts";
+import { install, remove, checks, detect, commandsIn, commandString, captureCommandString } from "../src/harnesses/claude-code.ts";
 import { slug } from "../src/core/paths.ts";
 import { nodeBin } from "../src/core/nodebin.ts";
 
@@ -361,7 +361,7 @@ test("installed CLAUDE.md block bakes the concrete home root + audit command and
 	restore(prev);
 });
 
-test("init wires PostToolUse + SessionEnd hook entries; re-init is idempotent; remove reverts", () => {
+test("init wires PostToolUseFailure + SessionEnd hook entries; re-init is idempotent; remove reverts", () => {
 	const { root, prev } = t();
 	mkdirSync(join(root, ".claude"), { recursive: true });
 	const memRoot = join(root, ".agent-memory");
@@ -369,9 +369,10 @@ test("init wires PostToolUse + SessionEnd hook entries; re-init is idempotent; r
 	const settingsPath = join(root, ".claude", "settings.json");
 	const hooks1 = JSON.parse(readFileSync(settingsPath, "utf-8")).hooks;
 	// match against PARSED command strings (JSON.stringify escapes the quote in the signature)
-	const post = commandsIn(hooks1.PostToolUse).find((c: string) => /bin[/\\]cli\.js".*capture/.test(c));
-	assert.ok(post, "no PostToolUse capture entry wired");
-	assert.equal(hooks1.PostToolUse[0].matcher, "Bash");
+	const post = commandsIn(hooks1.PostToolUseFailure).find((c: string) => /bin[/\\]cli\.js".*capture/.test(c));
+	assert.ok(post, "no PostToolUseFailure capture entry wired");
+	assert.equal(hooks1.PostToolUseFailure[0].matcher, "Bash|PowerShell");
+	assert.equal(hooks1.PostToolUse, undefined); // never sees a failure
 	const end = commandsIn(hooks1.SessionEnd).find((c: string) => /bin[/\\]cli\.js".*handoff/.test(c));
 	assert.ok(end, "no SessionEnd handoff entry wired");
 	// both commands bake --home= + the node binary, mirroring commandString()
@@ -380,15 +381,50 @@ test("init wires PostToolUse + SessionEnd hook entries; re-init is idempotent; r
 	// re-init → still exactly one capture entry
 	install({ root: memRoot });
 	const hooks = JSON.parse(readFileSync(settingsPath, "utf-8")).hooks;
-	assert.equal(hooks.PostToolUse.length, 1);
+	assert.equal(hooks.PostToolUseFailure.length, 1);
 	assert.equal(hooks.SessionEnd.length, 1);
 	assert.equal(hooks.SessionStart.length, 1); // SessionStart intact
 	// remove → both new entries gone, SessionStart intact
 	remove({ root: memRoot });
 	const after = JSON.parse(readFileSync(settingsPath, "utf-8")).hooks;
-	assert.equal(JSON.stringify(after.PostToolUse ?? []).includes("capture"), false);
+	assert.equal(JSON.stringify(after.PostToolUseFailure ?? []).includes("capture"), false);
 	assert.equal(JSON.stringify(after.SessionEnd ?? []).includes("handoff"), false);
 	assert.equal(commandsIn(after.SessionStart).some((c: string) => c.includes("session-start")), false); // remove reverts all of ours
+	restore(prev);
+});
+
+test("re-init moves the 0.5.0 capture hook off PostToolUse and keeps the user's own hooks; remove drops either", () => {
+	const { root, prev } = t();
+	mkdirSync(join(root, ".claude"), { recursive: true });
+	const settingsPath = join(root, ".claude", "settings.json");
+	const memRoot = join(root, ".agent-memory");
+	const read = () => JSON.parse(readFileSync(settingsPath, "utf-8")).hooks;
+	const old = { type: "command", command: captureCommandString(memRoot) };
+	const mine = { type: "command", command: "my-linter" };
+	const captureCheck = () => checks({ root: memRoot }).find((c) => c.name === "settings-hook-capture")!;
+
+	writeFileSync(settingsPath, JSON.stringify({ hooks: { PostToolUse: [{ matcher: "Bash", hooks: [old] }] } }));
+	assert.equal(captureCheck().ok, false);
+	assert.match(captureCheck().detail!, /re-run init/);
+	install({ root: memRoot });
+	assert.equal(read().PostToolUse, undefined);
+	assert.equal(commandsIn(read().PostToolUseFailure).length, 1);
+	assert.equal(captureCheck().ok, true);
+
+	const shared = { matcher: "Bash", hooks: [mine, old] };
+	const own = { matcher: "Edit", hooks: [mine] };
+	writeFileSync(settingsPath, JSON.stringify({ hooks: { PostToolUse: [shared, own], PostToolUseFailure: [own] } }));
+	install({ root: memRoot });
+	assert.deepEqual(read().PostToolUse, [{ matcher: "Bash", hooks: [mine] }, own]);
+	assert.deepEqual(read().PostToolUseFailure[0], own);
+	assert.equal(read().PostToolUseFailure.length, 2);
+	remove({ root: memRoot });
+	assert.deepEqual(read().PostToolUse, [{ matcher: "Bash", hooks: [mine] }, own]);
+	assert.deepEqual(read().PostToolUseFailure, [own]);
+
+	writeFileSync(settingsPath, JSON.stringify({ hooks: { PostToolUse: [shared] } })); // remove straight from 0.5.0
+	remove({ root: memRoot });
+	assert.deepEqual(read().PostToolUse, [{ matcher: "Bash", hooks: [mine] }]);
 	restore(prev);
 });
 
@@ -419,7 +455,7 @@ test("re-init with a different root re-bakes capture/handoff commands exactly on
 	install({ root: rootA });
 	install({ root: rootB });
 	const hooks = JSON.parse(readFileSync(settingsPath, "utf-8")).hooks;
-	for (const [key, sig] of [["PostToolUse", "capture"], ["SessionEnd", "handoff"]] as const) {
+	for (const [key, sig] of [["PostToolUseFailure", "capture"], ["SessionEnd", "handoff"]] as const) {
 		const cmds = commandsIn(hooks[key]).filter((c: string) => new RegExp(`bin[/\\\\]cli\\.js".*\\b${sig}`).test(c));
 		assert.equal(cmds.length, 1, `${key}: expected exactly one ${sig} entry`);
 		assert.ok(cmds[0].includes(`--home="${rootB}"`), `${key} command not re-baked to the new root`);
@@ -428,7 +464,7 @@ test("re-init with a different root re-bakes capture/handoff commands exactly on
 	restore(prev);
 });
 
-test("e2e: the WIRED PostToolUse/SessionEnd commands actually capture + hand off (dist cli.js, sh -c)", () => {
+test("e2e: the WIRED PostToolUseFailure/SessionEnd commands actually capture + hand off (dist cli.js, sh -c)", () => {
 	const { root, prev } = t();
 	mkdirSync(join(root, ".claude"), { recursive: true });
 	const memRoot = join(root, ".agent-memory");
@@ -440,17 +476,17 @@ test("e2e: the WIRED PostToolUse/SessionEnd commands actually capture + hand off
 	const cwd = join(root, "proj");
 	mkdirSync(join(memRoot, "projects", slug(cwd), "memory"), { recursive: true });
 	const hooks = JSON.parse(readFileSync(join(root, ".claude", "settings.json"), "utf-8")).hooks;
-	const captureCmd = commandsIn(hooks.PostToolUse).find((c: string) => /bin[/\\]cli\.js".*capture/.test(c));
+	const captureCmd = commandsIn(hooks.PostToolUseFailure).find((c: string) => /bin[/\\]cli\.js".*capture/.test(c));
 	const handoffCmd = commandsIn(hooks.SessionEnd).find((c: string) => /bin[/\\]cli\.js".*handoff/.test(c));
 	assert.ok(captureCmd && handoffCmd, "capture/handoff commands not wired");
 	const run = (cmd: string, input: string) =>
 		spawnSync(cmd, { shell: true, input, encoding: "utf-8", timeout: 10_000 });
 
-	// PostToolUse: failing-Bash payload → scratchpad entry.
+	// PostToolUseFailure: failing-Bash payload → scratchpad entry.
 	const payload = JSON.stringify({
 		session_id: "e2e-sess", tool_name: "Bash", cwd,
 		tool_input: { command: "make test" },
-		tool_response: { exitCode: 2, stderr: "boom" },
+		error: "Exit code 2\nboom",
 	});
 	const r = run(captureCmd, payload);
 	assert.equal(r.status, 0, `wired capture command failed: ${r.stderr}`);

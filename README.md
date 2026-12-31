@@ -77,7 +77,7 @@ Wires every detected harness and runs `doctor`. Pass `--harnesses=claude-code,co
 
 | Agent | What gets wired |
 | --- | --- |
-| **Claude Code** | `SessionStart`, `PostToolUse`, and `SessionEnd` hooks in `~/.claude/settings.json`, `/memory-audit` command in `~/.claude/commands/memory-audit.md`, instruction block in `~/.claude/CLAUDE.md` |
+| **Claude Code** | `SessionStart`, `PostToolUseFailure`, and `SessionEnd` hooks in `~/.claude/settings.json`, `/memory-audit` command in `~/.claude/commands/memory-audit.md`, instruction block in `~/.claude/CLAUDE.md` |
 | **Codex** | `SessionStart` hook in `~/.codex/hooks.json` (`session-start-codex.sh`), `/memory` prompt in `~/.codex/prompts/memory.md`, instruction block in `~/.codex/AGENTS.md` |
 | **opencode** | Plugin in `~/.config/opencode/plugins/` (`memory_audit` tool, session-start digest, failure capture, and living handoff) |
 | **Antigravity** | `SessionStart`, `PreInvocation`, `PostToolUse` (`run_command`), and `Stop` hooks in `~/.gemini/config/hooks.json`, `agent-memory-audit` skill in `~/.gemini/config/skills/agent-memory-audit/SKILL.md`, instruction block in `~/.gemini/GEMINI.md` |
@@ -133,14 +133,14 @@ See [`examples/`](examples/) for a full worked example.
 
 When a tool or shell command fails, `agent-memory` automatically captures the failure into `memory/scratchpad/<session>.md` (deduped by normalized error signature, secrets redacted, 14-day TTL).
 
-- **Recall on recurrence:** Captured failures are matched against your topic files (fast-path signature match + token-overlap fallback). On a match, a pointer to the known fix is surfaced immediately (pi notification, Claude Code `PostToolUse` context, Antigravity `PreInvocation` message).
+- **Recall on recurrence:** Captured failures are matched against your topic files (fast-path signature match + token-overlap fallback). On a match, a pointer to the known fix is surfaced immediately (pi notification, Claude Code `PostToolUseFailure` context, Antigravity `PreInvocation` message).
 - **Session handoffs & dreaming consolidation:** At session end, unresolved failures and next steps are written to `memory/handoffs/<ts>.md`. Recurring resolved failures (≥2 sessions, uncovered) are automatically consolidated into a bounded `lessons-learned.md` file (FIFO cap of 20 entries; manually edited sections are never evicted) and indexed in `MEMORY.md` so future sessions recall them immediately. Set `AGENT_MEMORY_AUTO_CONSOLIDATE=0` to opt out, or run `agent-memory distill --apply` manually.
 - **Distill:** `agent-memory doctor` and `agent-memory distill` highlight recurring failure signatures that should be promoted into durable topic files.
 
 | Agent | Capture | Recall | Handoff | Distill |
 | --- | --- | --- | --- | --- |
 | **pi** | `tool_result` | Notification | `session_shutdown` | `doctor` / `distill` |
-| **Claude Code** | `PostToolUse` (`Bash`) | `PostToolUse` context | `SessionEnd` | `doctor` / `distill` |
+| **Claude Code** | `PostToolUseFailure` (`Bash`, `PowerShell`) | `PostToolUseFailure` context | `SessionEnd` | `doctor` / `distill` |
 | **opencode** | `tool.execute.after` | `agent-memory search` | `session.idle` | `doctor` / `distill` |
 | **Antigravity** | `PostToolUse` (`run_command`) | `PreInvocation` message | `Stop` | `doctor` / `distill` |
 | **Codex** | — | `agent-memory search` | — | `doctor` / `distill` |
@@ -240,6 +240,7 @@ npx @plaah/agent-memory remove --harnesses=codex  # un-wire just one
 - **Does `agent-memory` require a vector database, embeddings model, or cloud API key?** No. It has zero runtime dependencies and uses section-aware BM25-lite + recency ranking over plain local Markdown files.
 - **How does it stay aligned with my own working memory as the project evolves?** Every topic file is a short Markdown note you can read and edit directly. `NOW.md` tracks active state, `valid_until` / `supersedes` retire outdated decisions automatically, and `agent-memory doctor` flags stale or unindexed files.
 - **Does it work on Windows, macOS, and Linux?** Yes — both POSIX (`install.sh`) and native Windows (`install.ps1`, Windows-safe locking, path canonicalization, and CI matrix on `ubuntu-latest` + `windows-latest`) are supported.
+- **Which Claude Code version do I need?** 2.0.56 or later. Older versions do not know `PostToolUseFailure`, and they ignore a `settings.json` that contains it.
 - **Some custom model gateways hide `SessionStart` injection:** Automatic session-start context is delivered using `developer`-role messages. If a model or OpenAI-compatible gateway drops `developer`-role messages, the automatic digest won't appear — however, your agent still reads the memory instructions in `CLAUDE.md` / `AGENTS.md` and can read the memory files directly (or via MCP `memory_context`).
 - **Duplicate instructions in opencode:** opencode reads `~/.claude/CLAUDE.md` by default, which can duplicate the memory policy if you also use Claude Code. Set `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` in your shell to avoid duplication.
 - **Is my memory private?** Yes. Everything is plain local markdown under `~/.agent-memory`. The CLI, MCP server, and hooks make zero network calls, and secret patterns are redacted before writing to scratchpads or debug logs.

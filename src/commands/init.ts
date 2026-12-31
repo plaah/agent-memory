@@ -119,14 +119,11 @@ function previewLegacyHomes(): void {
 /** Emit what install WOULD wire — no writes, no side effects. */
 function printPlan(names: string[], root: string, mcp?: boolean): void {
 	const m = markers(MARKER_TAG, "html");
-	// Single source of truth for the claude-code command: the same
-	// commandString() the installer wires (env-baked, node-binary-baked, quoted).
-	const sessionStart = claudeCode.commandString(root);
 	for (const name of names) {
 		console.log(`\n== ${name} ==`);
 		if (name === "claude-code") {
-			console.log(`~/.claude/settings.json — add one SessionStart hook group:`);
-			console.log(JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: sessionStart }] }] } }, null, 2));
+			console.log(`~/.claude/settings.json — add these hook groups:`);
+			console.log(JSON.stringify({ hooks: Object.fromEntries(Object.entries(claudeCode.hookSpec(root)).map(([event, group]) => [event, [group]])) }, null, 2));
 			console.log(`create ~/.claude/commands/memory-audit.md — /memory-audit running: "${nodeBin()}" "${join(root, "bin", "cli.js")}" audit`);
 			console.log(`~/.claude/CLAUDE.md — upsert this marked block:`);
 			console.log(`${m.begin}\n${instructionText(root).trim()}\n${m.end}`);

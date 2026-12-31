@@ -54,6 +54,14 @@ export function captureCommandString(root: string): string {
 export function handoffCommandString(root: string): string {
 	return hookCommand(root, "handoff --harness=claude-code");
 }
+/** Every hook group init adds to settings.json; `init --print` shows the same. */
+export function hookSpec(root: string): Record<"SessionStart" | "PostToolUseFailure" | "SessionEnd", HookGroup> {
+	return {
+		SessionStart: { hooks: [{ type: "command", command: commandString(root) }] },
+		PostToolUseFailure: { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: captureCommandString(root) }] },
+		SessionEnd: { hooks: [{ type: "command", command: handoffCommandString(root) }] },
+	};
+}
 function hookCommand(root: string, sub: string): string {
 	// Quote the paths (the home root and node may contain spaces) AND bake the
 	// home root via --home= + the node BINARY into the command: works identically
@@ -167,6 +175,21 @@ function rewireEvent(settings: Record<string, unknown>, event: string, cmd: stri
 	return next !== groups;
 }
 
+/** Drop our entries from one event, and the groups that leaves empty; everything else stays verbatim. */
+function dropOurEntries(hooks: Record<string, unknown>, event: string, signature: RegExp): boolean {
+	if (!Array.isArray(hooks[event])) return false;
+	const groups = hooks[event] as HookGroup[];
+	const isOurEntry = entryWith(signature);
+	const hasOurs = (g: HookGroup) => Boolean(g) && typeof g === "object" && Array.isArray(g.hooks) && g.hooks.some(isOurEntry);
+	if (!groups.some(hasOurs)) return false;
+	hooks[event] = groups.flatMap((g) => {
+		if (!hasOurs(g)) return [g];
+		const kept = g.hooks!.filter((h) => !isOurEntry(h));
+		return kept.length > 0 ? [{ ...g, hooks: kept }] : [];
+	});
+	return true;
+}
+
 function wireSettings(ctx: Ctx): void {
 	const p = settingsPath();
 	let settings: Record<string, unknown> = {};
@@ -197,20 +220,26 @@ function wireSettings(ctx: Ctx): void {
 		);
 	}
 	settings.hooks ??= {};
-	const ss = commandString(ctx.root);
-	const cap = captureCommandString(ctx.root);
-	const ho = handoffCommandString(ctx.root);
-	// All three must run (no short-circuit): each event is rewired independently.
+	const spec = hookSpec(ctx.root);
+	// All must run (no short-circuit): each event is rewired independently.
 	const changed = [
-		rewireEvent(settings, "SessionStart", ss, HOOK_SIGNATURE, { hooks: [{ type: "command", command: ss }] }),
-		rewireEvent(settings, "PostToolUse", cap, CAPTURE_SIGNATURE, { matcher: "Bash", hooks: [{ type: "command", command: cap }] }),
-		rewireEvent(settings, "SessionEnd", ho, HANDOFF_SIGNATURE, { hooks: [{ type: "command", command: ho }] }),
+		rewireEvent(settings, "SessionStart", commandString(ctx.root), HOOK_SIGNATURE, spec.SessionStart),
+		rewireEvent(settings, "PostToolUseFailure", captureCommandString(ctx.root), CAPTURE_SIGNATURE, spec.PostToolUseFailure),
+		rewireEvent(settings, "SessionEnd", handoffCommandString(ctx.root), HANDOFF_SIGNATURE, spec.SessionEnd),
+		dropOldCaptureHook(settings.hooks as Record<string, unknown>),
 	].some(Boolean);
 	if (!changed) return; // byte-identical: skip write
 	const backupPath = backupOnce(ctx, p, "edit");
 	mkdirSync(join(homedir(), ".claude"), { recursive: true });
 	atomicWriteFileSync(p, JSON.stringify(settings, null, 2) + "\n");
 	recordEdit(ctx, p, "json", backupPath);
+}
+
+/** Up to 0.5.0 capture ran on PostToolUse, which never sees a failure and delayed every Bash call. */
+function dropOldCaptureHook(hooks: Record<string, unknown>): boolean {
+	if (!dropOurEntries(hooks, "PostToolUse", CAPTURE_SIGNATURE)) return false;
+	if ((hooks.PostToolUse as HookGroup[]).length === 0) delete hooks.PostToolUse;
+	return true;
 }
 
 function unwireSettings(ctx: Ctx): void {
@@ -234,25 +263,10 @@ function unwireSettings(ctx: Ctx): void {
 	for (const [event, signature] of [
 		["SessionStart", HOOK_SIGNATURE],
 		["PostToolUse", CAPTURE_SIGNATURE],
+		["PostToolUseFailure", CAPTURE_SIGNATURE],
 		["SessionEnd", HANDOFF_SIGNATURE],
 	] as const) {
-		if (!Array.isArray(hooks[event])) continue;
-		const groups = hooks[event] as HookGroup[];
-		const isOurEntry = entryWith(signature);
-		const hasOurs = groups.some((g) => g && Array.isArray(g.hooks) && g.hooks.some(isOurEntry));
-		if (!hasOurs) continue;
-		const cleaned: HookGroup[] = [];
-		for (const g of groups) {
-			if (!g || typeof g !== "object" || !Array.isArray(g.hooks) || !g.hooks.some(isOurEntry)) {
-				cleaned.push(g); // pass through verbatim
-				continue;
-			}
-			const kept = g.hooks.filter((h) => !isOurEntry(h));
-			if (kept.length > 0) cleaned.push({ ...g, hooks: kept }); // drop only groups left empty
-		}
-		if (JSON.stringify(cleaned) === JSON.stringify(groups)) continue;
-		hooks[event] = cleaned;
-		changed = true;
+		if (dropOurEntries(hooks, event, signature)) changed = true;
 	}
 	if (!changed) return;
 	atomicWriteFileSync(p, JSON.stringify(settings, null, 2) + "\n");
@@ -401,7 +415,7 @@ export function checks(o: { root: string }): Check[] {
 	// settings-hook-capture / settings-hook-handoff (read-only, same matcher rules)
 	{
 		const p = settingsPath();
-		out.push(hookCheck(p, "PostToolUse", CAPTURE_SIGNATURE, "settings-hook-capture", "PostToolUse capture hook not wired"));
+		out.push(hookCheck(p, "PostToolUseFailure", CAPTURE_SIGNATURE, "settings-hook-capture", "PostToolUseFailure capture hook not wired — re-run init"));
 		out.push(hookCheck(p, "SessionEnd", HANDOFF_SIGNATURE, "settings-hook-handoff", "SessionEnd handoff hook not wired"));
 	}
 

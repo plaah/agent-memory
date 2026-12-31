@@ -85,6 +85,7 @@ test("init --print emits snippets, writes nothing, exits 0", () => {
 	const r = spawnSync(process.execPath, [CLI, "init", "--harnesses=claude-code", "--print"], { env, encoding: "utf-8" });
 	assert.equal(r.status, 0, `print mode failed: ${r.stderr}`);
 	assert.ok(r.stdout.includes("session-start"));
+	for (const event of ["SessionStart", "PostToolUseFailure", "SessionEnd"]) assert.ok(r.stdout.includes(`"${event}"`), `${event} missing from the preview`);
 	assert.deepEqual(snapshot(home), before); // nothing written
 	assert.equal(existsSync(join(root, "bin")), false);
 	assert.equal(existsSync(join(root, "install-manifest.json")), false);

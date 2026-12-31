@@ -10,7 +10,7 @@ import { searchTopicsAcross } from "./core/search.js";
 import { appendMemoryFile, readMemoryContext, readMemoryFile, writeMemoryFile } from "./core/store.js";
 import { normalizeSignature, redact } from "./core/classify.js";
 import { writeHandoff } from "./core/handoff.js";
-import { fromAntigravityPostToolUse, fromAntigravityStop, fromAntigravitySuccess, fromClaudePostToolUse, fromClaudeSessionEnd } from "./core/payloads.js";
+import { fromAntigravityPostToolUse, fromAntigravityStop, fromAntigravitySuccess, fromClaudePostToolUseFailure, fromClaudeSessionEnd } from "./core/payloads.js";
 import { migrateLegacyHomes } from "./core/migrate.js";
 import { debugTrace, readDebugTail } from "./core/debug.js";
 import { runInit } from "./commands/init.js";
@@ -290,7 +290,7 @@ async function main() {
                 const keys = objectKeys(parsed);
                 let ev = parsed;
                 if (isClaudeCode) {
-                    const mapped = fromClaudePostToolUse(parsed);
+                    const mapped = fromClaudePostToolUseFailure(parsed);
                     if (!mapped) {
                         debugTrace("capture", { harness, keys, mapped: null, note: "not failure-shaped" });
                         return 0; // not failure-shaped → nothing to capture
@@ -368,7 +368,7 @@ async function main() {
                     return 0;
                 }
                 if (recallMsg) {
-                    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: recallMsg } }));
+                    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: isClaudeCode ? "PostToolUseFailure" : "PostToolUse", additionalContext: recallMsg } }));
                 }
                 const recalled = Boolean(recallMsg);
                 debugTrace("capture", {
