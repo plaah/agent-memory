@@ -47,6 +47,27 @@ test("excise removes markers and content, no-op when absent", () => {
   assert.equal(exciseMarkedBlock("plain", m), "plain");
 });
 
+test("a marker does not match inside a longer one (agent-memory vs agent-memory-mcp)", () => {
+  const mcp = markers("agent-memory-mcp", "hash");
+  const text = upsertMarkedBlock("head\n", mcp, "mcp-block");
+  assert.equal(hasMarkedBlock(text, m), false);
+  assert.equal(hasDanglingBegin("# BEGIN agent-memory-mcp\nx\n", m), false);
+  assert.equal(exciseMarkedBlock(text, m), text);
+  const both = upsertMarkedBlock(text, m, "hook-block");
+  assert.ok(both.includes("mcp-block") && both.includes("hook-block"));
+  assert.equal(exciseMarkedBlock(both, m), text);
+});
+
+test("what follows a block stays as it is, also text right behind the marker", () => {
+  for (const style of ["hash", "html"] as const) {
+    const own = markers("agent-memory", style);
+    for (const after of ["\nnext line\n", "\n\nnext paragraph\n", "Notes\n", "- item\n", ""]) {
+      const text = `head\n${own.begin}\nold\n${own.end}${after}`;
+      assert.equal(upsertMarkedBlock(text, own, "new"), text.replace("old", "new"));
+    }
+  }
+});
+
 test("html style round-trips", () => {
   const h = markers("agent-memory", "html");
   const out = upsertMarkedBlock("", h, "md-block");

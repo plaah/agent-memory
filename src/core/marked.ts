@@ -19,9 +19,16 @@ export function markerSet(style: "hash" | "html"): Markers[] {
 	return [markers(MARKER_TAG, style), ...LEGACY_MARKER_TAGS.map((t) => markers(t, style))];
 }
 
+/** indexOf that does not take the MCP block's "# BEGIN agent-memory-mcp" for "# BEGIN agent-memory". */
+export function markerIndex(text: string, marker: string, from = 0): number {
+	let i = text.indexOf(marker, from);
+	while (i !== -1 && text.startsWith("-mcp", i + marker.length)) i = text.indexOf(marker, i + 1);
+	return i;
+}
+
 /** BEGIN present without its END: a half-edited file we must refuse to touch. */
 export function hasDanglingBegin(text: string, m: Markers): boolean {
-	return text.includes(m.begin) && !text.includes(m.end);
+	return markerIndex(text, m.begin) !== -1 && markerIndex(text, m.end) === -1;
 }
 
 function danglingError(m: Markers): Error {
@@ -33,17 +40,17 @@ function danglingError(m: Markers): Error {
 }
 
 export function hasMarkedBlock(text: string, m: Markers): boolean {
-	return text.includes(m.begin) && text.includes(m.end);
+	return markerIndex(text, m.begin) !== -1 && markerIndex(text, m.end) !== -1;
 }
 
 export function upsertMarkedBlock(text: string, m: Markers, block: string): string {
 	if (hasDanglingBegin(text, m)) throw danglingError(m);
 	if (hasMarkedBlock(text, m)) {
-		const start = text.indexOf(m.begin);
-		const end = text.indexOf(m.end, start);
+		const start = markerIndex(text, m.begin);
+		const end = markerIndex(text, m.end, start);
 		if (end === -1) throw danglingError(m);
-		const after = text.slice(end + m.end.length);
-		return text.slice(0, start) + m.begin + "\n" + block + "\n" + m.end + after.replace(/^\n/, "");
+		// from END on as it is: without its newline the user's next line would end up in our comment
+		return text.slice(0, start) + m.begin + "\n" + block + "\n" + text.slice(end);
 	}
 	const base = text.endsWith("\n") || text === "" ? text : text + "\n";
 	return base + "\n" + m.begin + "\n" + block + "\n" + m.end + "\n";
@@ -52,8 +59,8 @@ export function upsertMarkedBlock(text: string, m: Markers, block: string): stri
 export function exciseMarkedBlock(text: string, m: Markers): string {
 	if (hasDanglingBegin(text, m)) throw danglingError(m);
 	if (!hasMarkedBlock(text, m)) return text;
-	const start = text.indexOf(m.begin);
-	const end = text.indexOf(m.end, start);
+	const start = markerIndex(text, m.begin);
+	const end = markerIndex(text, m.end, start);
 	if (end === -1) return text;
 	const after = text.slice(end + m.end.length).replace(/^\n/, "");
 	return (text.slice(0, start).replace(/\n+$/, "\n") + after).replace(/^\n+/, "") || "";

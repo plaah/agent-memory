@@ -18,11 +18,13 @@ import {
 	exciseMarkedBlock,
 	exciseAllMarkedBlocks,
 	exciseLegacyBlocks,
+	markerIndex,
 	type Markers,
 } from "../core/marked.ts";
 import { instructionText } from "../core/instructions.ts";
 import { nodeBin } from "../core/nodebin.ts";
 import { atomicWriteFileSync } from "../core/fsutil.ts";
+import { repairCodexBlock } from "../mcp/config.ts";
 import { backupOnce, isFreshRender, strayMemoryPaths, strayPathsCheck, readRequiredText, readText, recordEdit, recordFile, stampRendered, withManifestRecord, type InstallReport, type Ctx } from "../core/adapter-kit.ts";
 
 export interface Check { name: string; ok: boolean; detail?: string; /** ok but worth a look: shown as ⚠, exit code unaffected */ warn?: boolean }
@@ -183,8 +185,8 @@ function unmarkConfig(text: string): string {
 			exciseMarkedBlock(out, m); // throws on a dangling BEGIN
 			continue;
 		}
-		const start = out.indexOf(m.begin);
-		const end = out.indexOf(m.end, start);
+		const start = markerIndex(out, m.begin);
+		const end = markerIndex(out, m.end, start);
 		if (end === -1) continue;
 		const foreign = out.slice(start + m.begin.length, end).replace(OUR_TOML_ENTRY, "").trim();
 		// END was the last line: keep the file newline-terminated
@@ -198,14 +200,16 @@ function migrateConfig(ctx: Ctx, adopt: boolean): boolean {
 	const p = configPath();
 	const current = readText(p);
 	if (current === null) return false;
+	const repaired = repairCodexBlock(current);
+	if (repaired !== current) ctx.lines.push(`repaired: ${p} (0.5.0 had cut the MCP block's markers)`);
 	// Remove never adopts the hand-wired legacy blocks (they are not ours to delete).
-	const next = unmarkConfig(adopt ? adoptLegacyConfig(current) : current);
+	const next = unmarkConfig(adopt ? adoptLegacyConfig(repaired) : repaired);
 	if (next === current) return false;
 	const backupPath = adopt ? backupOnce(ctx, p, "edit") : undefined;
 	atomicWriteFileSync(p, next);
 	if (adopt) recordEdit(ctx, p, "marked-block", backupPath);
 	else ctx.lines.push(`edit(marked-block): ${p}`);
-	return true;
+	return next !== repaired;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);

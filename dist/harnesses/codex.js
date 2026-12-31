@@ -2,10 +2,11 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, }
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MARKER_TAG, markers, markerSet, hasMarkedBlock, upsertMarkedBlock, exciseMarkedBlock, exciseAllMarkedBlocks, exciseLegacyBlocks, } from "../core/marked.js";
+import { MARKER_TAG, markers, markerSet, hasMarkedBlock, upsertMarkedBlock, exciseMarkedBlock, exciseAllMarkedBlocks, exciseLegacyBlocks, markerIndex, } from "../core/marked.js";
 import { instructionText } from "../core/instructions.js";
 import { nodeBin } from "../core/nodebin.js";
 import { atomicWriteFileSync } from "../core/fsutil.js";
+import { repairCodexBlock } from "../mcp/config.js";
 import { backupOnce, isFreshRender, strayMemoryPaths, strayPathsCheck, readRequiredText, readText, recordEdit, recordFile, stampRendered, withManifestRecord } from "../core/adapter-kit.js";
 const HARNESS_KEY = "codex";
 /** Marker sets: the current agent-memory tag plus the legacy harness-memory alias. */
@@ -150,8 +151,8 @@ function unmarkConfig(text) {
             exciseMarkedBlock(out, m); // throws on a dangling BEGIN
             continue;
         }
-        const start = out.indexOf(m.begin);
-        const end = out.indexOf(m.end, start);
+        const start = markerIndex(out, m.begin);
+        const end = markerIndex(out, m.end, start);
         if (end === -1)
             continue;
         const foreign = out.slice(start + m.begin.length, end).replace(OUR_TOML_ENTRY, "").trim();
@@ -166,8 +167,11 @@ function migrateConfig(ctx, adopt) {
     const current = readText(p);
     if (current === null)
         return false;
+    const repaired = repairCodexBlock(current);
+    if (repaired !== current)
+        ctx.lines.push(`repaired: ${p} (0.5.0 had cut the MCP block's markers)`);
     // Remove never adopts the hand-wired legacy blocks (they are not ours to delete).
-    const next = unmarkConfig(adopt ? adoptLegacyConfig(current) : current);
+    const next = unmarkConfig(adopt ? adoptLegacyConfig(repaired) : repaired);
     if (next === current)
         return false;
     const backupPath = adopt ? backupOnce(ctx, p, "edit") : undefined;
@@ -176,7 +180,7 @@ function migrateConfig(ctx, adopt) {
         recordEdit(ctx, p, "marked-block", backupPath);
     else
         ctx.lines.push(`edit(marked-block): ${p}`);
-    return true;
+    return next !== repaired;
 }
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 function readHooksJson(p) {

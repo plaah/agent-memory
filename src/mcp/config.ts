@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { atomicWriteFileSync } from "../core/fsutil.ts";
-import { exciseMarkedBlock, hasDanglingBegin, hasMarkedBlock, markers, upsertMarkedBlock } from "../core/marked.ts";
+import { exciseMarkedBlock, hasDanglingBegin, hasMarkedBlock, markerIndex, markers, upsertMarkedBlock } from "../core/marked.ts";
 import { nodeBin } from "../core/nodebin.ts";
 
 export interface McpCheck { name: string; ok: boolean; detail?: string; warn?: boolean; }
@@ -34,6 +34,41 @@ export const codexMcpBlock = (root: string): string => {
 	const e = mcpServerEntry(root);
 	return `[mcp_servers.${KEY}]\ncommand = "${escapeTomlString(e.command)}"\nargs = [${e.args.map((a) => `"${escapeTomlString(a)}"`).join(", ")}]\n\n[mcp_servers.${KEY}.env]\nAGENT_MEMORY_HOME = "${escapeTomlString(root)}"`;
 };
+
+/** Split at table headers; comment lines above a header are not part of the table before it. */
+const splitTables = (toml: string): string[] => toml.split(/\n(?=(?:[ \t]*#[^\n]*\n)*[ \t]*\[)/);
+const OUR_TABLE = /^\s*\[mcp_servers\.["']?agent-memory["']?(?:\.env)?\]/;
+/** Including the per-tool settings Codex keeps under our name: without `command` they are an invalid server. */
+const OUR_TABLE_TREE = /^\s*\[mcp_servers\.["']?agent-memory["']?[.\]]/;
+
+/**
+ * Move tables we did not write from between our markers to above the block.
+ * Codex adds tables (`codex mcp add`, `codex features enable`, hook trust) after
+ * the last one, which is before our END comment: replacing or removing the block
+ * as it stands would delete the user's own settings.
+ */
+function freeForeignTables(text: string): string {
+	const start = markerIndex(text, CODEX_MARKER.begin);
+	const end = start === -1 ? -1 : markerIndex(text, CODEX_MARKER.end, start);
+	if (end === -1) return text;
+	const foreign = splitTables(text.slice(start + CODEX_MARKER.begin.length, end)).filter((t) => !OUR_TABLE.test(t)).join("\n").trim();
+	return foreign ? `${text.slice(0, start)}${foreign}\n\n${CODEX_MARKER.begin}\n${text.slice(end)}` : text;
+}
+
+/** What 0.5.0 left of our markers: a "-mcp" line and a "-mcp" glued to the last line. Codex cannot parse either. */
+const CUT_BLOCK = /^-mcp(\r?\n)([\s\S]*?[^\r\n])-mcp$/gm;
+
+/** Put cut markers back and keep one block (0.5.0 added another on every init). */
+export function repairCodexBlock(text: string): string {
+	let out = text.replace(CUT_BLOCK, `${CODEX_MARKER.begin}$1$2$1${CODEX_MARKER.end}`);
+	if (out === text) return text;
+	while (out.split(CODEX_MARKER.begin).length > 2) {
+		const fewer = exciseMarkedBlock(freeForeignTables(out), CODEX_MARKER);
+		if (fewer === out) break; // markers in an order we never write
+		out = fewer;
+	}
+	return out;
+}
 
 function readJson(p: string) {
 	const raw = readText(p);
@@ -91,10 +126,14 @@ function editCodex(root?: string): { lines: string[] } {
 	if (hasDanglingBegin(cur, CODEX_MARKER)) return { lines: [`warn: ${p} has dangling ${CODEX_MARKER.begin} without ${CODEX_MARKER.end} — leaving untouched`] };
 	if (!root) {
 		if (!hasMarkedBlock(cur, CODEX_MARKER)) return { lines: [] };
-		atomicWriteFileSync(p, exciseMarkedBlock(cur, CODEX_MARKER));
+		const rest = splitTables(exciseMarkedBlock(freeForeignTables(cur), CODEX_MARKER)).filter((t) => !OUR_TABLE_TREE.test(t)).join("\n");
+		atomicWriteFileSync(p, rest && !rest.endsWith("\n") ? `${rest}\n` : rest);
 		return { lines: [`unwired(mcp): ${p}`] };
 	}
-	const next = upsertMarkedBlock(cur, CODEX_MARKER, codexMcpBlock(root));
+	if (!hasMarkedBlock(cur, CODEX_MARKER) && splitTables(cur).some((t) => OUR_TABLE.test(t))) {
+		return { lines: [`warn: ${p} already has its own [mcp_servers.${KEY}] — leaving untouched`] };
+	}
+	const next = upsertMarkedBlock(freeForeignTables(cur), CODEX_MARKER, codexMcpBlock(root));
 	return writeIfChanged(p, cur, next.endsWith("\n") ? next : `${next}\n`);
 }
 
@@ -104,6 +143,7 @@ function checkCodex(): McpCheck | null {
 	if (cur === null) return null;
 	const fail = (detail: string): McpCheck => ({ name: "codex-mcp", ok: false, detail });
 	if (hasDanglingBegin(cur, CODEX_MARKER)) return fail(`dangling ${CODEX_MARKER.begin} in ${p}`);
+	if (repairCodexBlock(cur) !== cur) return fail(`${p} was damaged by agent-memory 0.5.0 — re-run init`);
 	if (!hasMarkedBlock(cur, CODEX_MARKER)) return null;
 	const s = cur.indexOf(CODEX_MARKER.begin);
 	const block = cur.slice(s + CODEX_MARKER.begin.length, cur.indexOf(CODEX_MARKER.end, s));

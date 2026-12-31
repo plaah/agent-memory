@@ -10,10 +10,12 @@ import {
 	escapeTomlString,
 	mcpServerEntry,
 	printMcpConfig,
+	repairCodexBlock,
 	unwireMcp,
 	wireMcp,
 } from "../src/mcp/config.ts";
 import { nodeBin } from "../src/core/nodebin.ts";
+import * as codex from "../src/harnesses/codex.ts";
 
 const CLI_DIST = resolve("dist/cli.js");
 
@@ -177,6 +179,155 @@ test("codex: wireMcp, checkMcp, idempotency, preserve existing TOML, and unwireM
 	assert.ok(!after.includes("agent-memory-mcp"));
 	assert.ok(!after.includes("[mcp_servers.agent-memory]"));
 	assert.equal(checkMcp("codex", root), null);
+});
+
+const USER_TOML = 'model = "x"\n\n[tui]\ntheme = "dark"\n';
+
+/** config.toml driven the way the CLI does it: the Codex adapter first, then the MCP wiring. */
+function codexBox(t: test.TestContext, config = USER_TOML) {
+	const { home, root } = withFakeHome(t);
+	const cfg = join(home, ".codex", "config.toml");
+	mkdirSync(join(home, ".codex"), { recursive: true });
+	writeFileSync(cfg, config);
+	return {
+		root,
+		read: () => readFileSync(cfg, "utf-8"),
+		write: (text: string) => writeFileSync(cfg, text),
+		/** Add tables where Codex 0.180.0 puts them: after the last table, before our END comment. */
+		codexAdds: (tables: string) => writeFileSync(cfg, readFileSync(cfg, "utf-8").replace("\n# END", `\n\n${tables}\n# END`)),
+		init: (o = { mcp: true }) => { codex.install({ root }); return o.mcp ? wireMcp("codex", root) : { lines: [] }; },
+		remove: () => { codex.remove({ root }); unwireMcp("codex", root); },
+	};
+}
+
+test("codex: init again and remove leave config.toml intact once the MCP block is in it", (t) => {
+	const box = codexBox(t);
+	box.init();
+	const wired = box.read();
+	box.init();
+	assert.equal(box.read(), wired);
+	box.init({ mcp: false });
+	assert.equal(box.read(), wired);
+	const check = codex.checks({ root: box.root }).find((c) => c.name === "codex-config")!;
+	assert.equal(check.detail, undefined, "doctor must not take the MCP block for the old hook block");
+	box.remove();
+	assert.equal(box.read(), USER_TOML);
+});
+
+test("codex: tables Codex wrote between our markers survive init and remove", (t) => {
+	const box = codexBox(t);
+	box.init();
+	// `codex mcp add mytool -- echo hi`, then `codex features enable x`
+	const theirs = '[mcp_servers.mytool]\ncommand = "echo"\nargs = ["hi"]\n\n# mine\n[features]\nx = true';
+	box.codexAdds(theirs);
+	box.init();
+	const again = box.read();
+	assert.ok(again.includes(theirs));
+	assert.equal(again.split("[mcp_servers.agent-memory]").length, 2);
+	box.init();
+	assert.equal(box.read(), again);
+	assert.deepEqual(checkMcp("codex", box.root), { name: "codex-mcp", ok: true });
+	box.remove();
+	assert.equal(box.read(), `${USER_TOML}\n${theirs}\n`);
+});
+
+test("codex: a table the user adds right below our block stays on its own line", (t) => {
+	const box = codexBox(t);
+	const theirs = '[mcp_servers.below]\ncommand = "echo"\n';
+	box.init();
+	box.write(box.read() + theirs);
+	const before = box.read();
+	box.init();
+	assert.equal(box.read(), before);
+	box.write(before.replace(/^command = .*$/m, 'command = "/old/node"')); // our block has to be rewritten
+	box.init();
+	assert.equal(box.read(), before);
+	box.remove();
+	assert.equal(box.read(), USER_TOML + theirs);
+});
+
+test("codex: per-tool settings under our name survive init and go with remove", (t) => {
+	const box = codexBox(t);
+	box.init();
+	const approval = '[mcp_servers.agent-memory.tools.memory_search]\napproval_mode = "approve"';
+	box.codexAdds(approval);
+	box.init();
+	assert.ok(box.read().includes(approval));
+	box.remove(); // left behind, it would be a server without a command: Codex refuses to start
+	assert.equal(box.read(), USER_TOML);
+});
+
+test("codex: init and remove repair a config.toml damaged by 0.5.0", (t) => {
+	const box = codexBox(t);
+	box.init();
+	const wired = box.read();
+	const block = wired.slice(USER_TOML.length + 1);
+	const cut = (text: string) => text.replace("# BEGIN agent-memory-mcp", "-mcp").replace("\n# END agent-memory-mcp", "-mcp");
+	const theirs = '[mcp_servers.mytool]\ncommand = "echo"';
+	const cutWithTheirs = cut(block.replace("\n# END", `\n\n${theirs}\n# END`));
+	for (const [name, damaged, kept] of [
+		["after remove", `${USER_TOML}\n${cut(block)}`, ""],
+		["after a second init", `${USER_TOML}\n${cut(block)}\n${block}`, ""],
+		["after a third init", `${USER_TOML}\n${cut(block)}\n${cut(block)}\n${block}`, ""],
+		["with a table of the user's inside", `${USER_TOML}\n${cutWithTheirs}\n${block}`, `${theirs}\n\n`],
+	] as const) {
+		box.write(damaged);
+		assert.match(checkMcp("codex", box.root)?.detail ?? "", /damaged by agent-memory 0\.5\.0/, name);
+		box.init();
+		assert.equal(box.read(), `${USER_TOML}\n${kept}${block}`, `init ${name}`);
+		box.write(damaged);
+		box.init({ mcp: false });
+		assert.equal(checkMcp("codex", box.root)?.ok, true, `init without --mcp ${name}`);
+		box.write(damaged);
+		box.remove();
+		assert.equal(box.read(), kept ? `${USER_TOML}\n${theirs}\n` : USER_TOML, `remove ${name}`);
+
+		// saved in between by an editor that turns the whole file into CRLF
+		const lf = () => box.read().replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").trimEnd();
+		box.write(damaged.replace(/\n/g, "\r\n"));
+		box.init();
+		assert.equal(lf(), `${USER_TOML}\n${kept}${block}`.trimEnd(), `init with CRLF ${name}`);
+		assert.deepEqual(checkMcp("codex", box.root), { name: "codex-mcp", ok: true });
+		box.write(damaged.replace(/\n/g, "\r\n"));
+		box.remove();
+		assert.equal(lf(), (kept ? `${USER_TOML}\n${theirs}` : USER_TOML).trimEnd(), `remove with CRLF ${name}`);
+	}
+});
+
+test("codex: repair gives up on markers in an order we never write", () => {
+	const odd = "# END agent-memory-mcp\n# BEGIN agent-memory-mcp\n-mcp\n[mcp_servers.agent-memory]\ncommand = \"x\"-mcp\n";
+	assert.equal(typeof repairCodexBlock(odd), "string"); // returns at all
+	assert.equal(repairCodexBlock(USER_TOML), USER_TOML);
+});
+
+test("codex: an agent-memory server the user added is left alone", (t) => {
+	const box = codexBox(t);
+	for (const name of ["agent-memory", '"agent-memory"']) { // the same table to TOML
+		const own = `${USER_TOML}\n[mcp_servers.${name}]\ncommand = "npx"\nargs = ["@plaah/agent-memory", "mcp"]\n`;
+		box.write(own);
+		assert.ok(box.init().lines.some((l) => l.startsWith("warn:")));
+		assert.equal(box.read(), own);
+		box.remove();
+		assert.equal(box.read(), own);
+	}
+});
+
+test("codex: comments directly above our tables do not hide them", (t) => {
+	const box = codexBox(t);
+	for (const comment of ["# mine\n", "# a\n  # b\n#\n"]) {
+		const own = `${USER_TOML}\n${comment}[mcp_servers.agent-memory]\ncommand = "npx"\n`;
+		for (const text of [own, own.replace(/\n/g, "\r\n")]) {
+			box.write(text);
+			assert.ok(box.init().lines.some((l) => l.startsWith("warn:")));
+			assert.equal(box.read(), text); // no second table
+		}
+		const tools = `${comment}[mcp_servers.agent-memory.tools.memory_search]\napproval_mode = "approve"\n`;
+		box.write(USER_TOML);
+		box.init();
+		box.write(box.read() + tools);
+		box.remove();
+		assert.equal(box.read(), USER_TOML + comment); // only the user's comment is left
+	}
 });
 
 test("opencode: wireMcp, checkMcp, idempotency, preserve existing servers, and unwireMcp", (t) => {
