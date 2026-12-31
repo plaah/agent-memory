@@ -39,13 +39,31 @@ const KEY_EQ = /\bkey\b(\s*=\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi;
 const AUTH_HEADER = /\bauthorization\s*:\s*(bearer\s+)?\S+/gim;
 // standalone Bearer credentials (e.g. curl logs or debug traces without an Authorization: header)
 const BEARER_TOKEN = /\bbearer\s+\S+/gi;
+// The rules above want a bare name. In real output it often ends a longer one (GITHUB_TOKEN, client_secret, dbPassword) or is quoted (JSON).
+const VALUE = String.raw `(?:\\?"[^"\n]*"|'[^'\n]*'|\S+)`;
+const NAMED_SECRET = new RegExp(String.raw `((?:token|password|passwd|secret|(?:api|access|private|secret)[-_]?key|(?<=;\s?)pwd|\bauthorization)(?:\\?["'])?\s*[:=]\s*)${VALUE}`, "gi");
+const ENV_KEY = new RegExp(String.raw `(\b[A-Z][A-Z0-9_]*_(?:KEY|PASS|PWD|CREDENTIALS)=)${VALUE}`, "g");
+// `mysql --password hunter2`, `deploy --api-token abc`
+const SECRET_FLAG = new RegExp(String.raw `((?<![\w-])--(?:[\w-]{1,30}-)?(?:token|password|passwd|secret|api-?key)[ \t]+)(?!-)${VALUE}`, "gi");
+const URL_PASSWORD = /(:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/g;
+const MORE_LITERALS = /\b(?:gh[ousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|npm_[A-Za-z0-9]{36}|AIza[\w-]{35}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})/g;
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+// AUTH_HEADER only knows Bearer: with another scheme it would hide the word Basic and leave the credential
+const OTHER_SCHEME = /(\bauthorization\s*:\s*)(?:basic|digest|token|apikey|negotiate)(?=\s+\S)/gi;
 /** Strip credential-shaped text BEFORE anything is persisted (spec §10). */
 export function redact(text) {
     return text
+        .replace(PRIVATE_KEY, "<redacted>")
+        .replace(OTHER_SCHEME, "$1Bearer")
         .replace(/^\s*authorization\s*:.*$/gim, "authorization: <redacted>")
         .replace(AUTH_HEADER, "authorization: <redacted>")
         .replace(BEARER_TOKEN, "Bearer <redacted>")
         .replace(SECRET_KV, (_m, k, sep) => `${k}${sep}<redacted>`)
         .replace(KEY_EQ, (_m, sep) => `key${sep}<redacted>`)
-        .replace(SECRET_LITERAL, "<redacted>");
+        .replace(SECRET_LITERAL, "<redacted>")
+        .replace(URL_PASSWORD, "$1<redacted>")
+        .replace(NAMED_SECRET, "$1<redacted>")
+        .replace(ENV_KEY, "$1<redacted>")
+        .replace(SECRET_FLAG, "$1<redacted>")
+        .replace(MORE_LITERALS, "<redacted>");
 }
