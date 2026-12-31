@@ -27,21 +27,37 @@ function memoryDirsFor(cwd: string): string[] {
 	return [existingMemoryHomeFor(cwd), existingGlobalMemoryHome()].filter((d): d is string => Boolean(d));
 }
 
-/** Audit project + global memory, then append the same context the MCP `memory_context` tool returns. */
+/** Claude Code replaces hook output longer than this with a 2,000-character preview. */
+const HOOK_OUTPUT_LIMIT = 10_000;
+
+/**
+ * The context the MCP `memory_context` tool returns, then the audit of project +
+ * global memory. In this order, and with the audit cut to the space that is left:
+ * a long list of stale files must not push the memory itself out of the session.
+ */
 export function renderSessionMemory(cwd: string): string | null {
-	const blocks: string[] = [];
-	const projectDir = existingMemoryHomeFor(cwd);
-	if (projectDir) {
-		const result = auditDir(projectDir);
-		if (result) blocks.push(renderReport(projectDir, result.report, result.fileCount));
+	const reports: string[] = [];
+	for (const dir of memoryDirsFor(cwd)) {
+		const result = auditDir(dir);
+		if (result) reports.push(renderReport(dir, result.report, result.fileCount));
 	}
-	const globalDir = existingGlobalMemoryHome();
-	if (globalDir) {
-		const result = auditDir(globalDir);
-		if (result) blocks.push(renderReport(globalDir, result.report, result.fileCount));
-	}
-	if (blocks.length > 0) blocks.push(readMemoryContext(cwd).rendered);
-	return blocks.length > 0 ? blocks.join("\n\n") : null;
+	if (reports.length === 0) return null;
+	const memory = readMemoryContext(cwd).rendered;
+	// what else goes out: the blank line in between, and the newline console.log adds
+	const room = HOOK_OUTPUT_LIMIT - memory.length - "\n\n".length - "\n".length;
+	const audit = fitLines(reports.join("\n\n"), room);
+	return audit ? `${memory}\n\n${audit}` : memory;
+}
+
+/** As many whole lines as fit in `max` characters, and how many were left out. */
+function fitLines(text: string, max: number): string {
+	if (text.length <= max) return text;
+	const lines = text.split("\n");
+	const note = (kept: number) => `   … ${lines.length - kept} more line(s); run the memory audit for the full list`;
+	let kept = 0;
+	let used = 0;
+	while (used + lines[kept].length + 1 + note(kept + 1).length <= max) used += lines[kept++].length + 1;
+	return kept > 0 ? [...lines.slice(0, kept), note(kept)].join("\n") : "";
 }
 
 function runAudit(dir: string, json: boolean): number {

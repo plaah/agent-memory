@@ -48,6 +48,46 @@ test("session-start prints the doctor report for an existing home", () => {
 	assert.ok(r.stdout.includes("Memory ("));
 });
 
+test("session-start puts the memory before the audit and stays within Claude Code's 10,000 characters", () => {
+	const root = mkdtempSync(join(tmpdir(), "hm-cli-"));
+	const dir = seedMemory(root, new Date().toISOString().slice(0, 10));
+	const run = () => spawnSync(process.execPath, [CLI, "session-start"], { env: { ...envFor(root), CLAUDE_PROJECT_DIR: "/p" }, encoding: "utf-8" }).stdout;
+	const addStale = (n: number) => {
+		for (let i = 0; i < n; i++) writeFileSync(join(dir, `topic-${i}.md`), "---\nmetadata:\n  modified: 2020-01-01\n---\nnote\n");
+		writeFileSync(join(dir, "MEMORY.md"), `# Index\n\n${Array.from({ length: n }, (_, i) => `- [Topic ${i}](topic-${i}.md) — a hook of ordinary length for this topic. Read when: working on part ${i} of the project.`).join("\n")}\n`);
+	};
+
+	addStale(3); // few findings: the report is complete
+	const small = run();
+	assert.ok(small.indexOf("## MEMORY.md") < small.indexOf("🧠 Memory"));
+	for (const i of [0, 1, 2]) assert.match(small, new RegExp(`⏳ topic-${i}\\.md — stale`));
+	assert.ok(!small.includes("more line(s)"));
+
+	addStale(80); // the report alone would be longer than the limit
+	const large = run();
+	assert.ok(large.length <= 10_000, `${large.length} characters`);
+	assert.ok(large.includes("# NOW") && large.includes("[Topic 0](topic-0.md)"));
+	assert.match(large, /80 stale/);
+	assert.match(large, /… \d+ more line\(s\); run the memory audit for the full list\n?$/);
+});
+
+test("renderSessionMemory never goes over the limit by a character, whatever the line lengths", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "hm-cli-"));
+	const prev = process.env.AGENT_MEMORY_HOME;
+	process.env.AGENT_MEMORY_HOME = root;
+	t.after(() => { if (prev === undefined) delete process.env.AGENT_MEMORY_HOME; else process.env.AGENT_MEMORY_HOME = prev; });
+	const dir = seedMemory(root);
+	writeFileSync(join(dir, "MEMORY.md"), `# Index\n${"- a line of the index that has some length to it\n".repeat(120)}`);
+	for (let i = 0; i < 25; i++) writeFileSync(join(dir, `topic-${i}.md`), "no frontmatter\n");
+	const lengths = new Set<number>();
+	for (let i = 0; i < 100; i++) { // one character longer each time: every remainder comes up
+		writeFileSync(join(dir, "NOW.md"), `# NOW\n${"x".repeat(i)}\n`);
+		lengths.add(renderSessionMemory("/p")!.length + 1); // + the newline console.log adds
+	}
+	assert.ok(Math.max(...lengths) <= 10_000, `${Math.max(...lengths)} characters`);
+	assert.ok(Math.min(...lengths) > 9_700, "the space is used"); // a line of the report is at most ~100 characters
+});
+
 test("session-start ignores a stale/divergent PWD (no PWD fallback)", () => {
 	const root = mkdtempSync(join(tmpdir(), "hm-cli-"));
 	seedMemory(root, new Date().toISOString().slice(0, 10));
