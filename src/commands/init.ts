@@ -50,6 +50,11 @@ export function copyBin(root: string): void {
 		// dest does not exist yet (or vanished) — fall through to the normal copy
 	}
 	cpSync(buildRoot, join(root, "bin"), { recursive: true });
+	// Says "type": "module" for the copy. Node only guesses that from 20.19 and
+	// 22.7 on; before, every hook would die on the first import statement. An
+	// installed copy has the file next to cli.js, so the line above took it along.
+	const packageJson = join(buildRoot, "..", "package.json");
+	if (!existsSync(join(buildRoot, "package.json")) && existsSync(packageJson)) cpSync(packageJson, join(root, "bin", "package.json"));
 	// Content-asset templates resolve relative to the running build
 	// (<buildRoot>/harnesses/x.js → ../../assets = <buildRoot>/../assets). Mirror
 	// that layout next to the installed bin so re-running init from the

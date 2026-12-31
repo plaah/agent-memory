@@ -189,6 +189,20 @@ test("AGENT_MEMORY_HOME=<custom>: claude-code hook command bakes --home= and inj
 	assert.ok(hook.stdout.includes("Memory ("), `hook stdout lacks the report header:\n${hook.stdout}`);
 });
 
+test("the installed CLI runs on Node versions that do not detect ES modules (20.0–20.18, 22.0–22.6)", () => {
+	const { root, env } = t();
+	assert.equal(spawnSync(process.execPath, [CLI, "init", "--harnesses=claude-code", "--yes"], { env, encoding: "utf-8" }).status, 0);
+	const r = spawnSync(process.execPath, ["--no-experimental-detect-module", join(root, "bin", "cli.js"), "--version"], { env, encoding: "utf-8" });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.stdout.trim(), JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf-8")).version);
+
+	// installing another home from the installed copy, which has no package.json one level up
+	const other = join(root, "..", "other-home");
+	const again = spawnSync(process.execPath, [join(root, "bin", "cli.js"), `--home=${other}`, "init", "--harnesses=claude-code", "--yes"], { env, encoding: "utf-8" });
+	assert.equal(again.status, 0, again.stderr);
+	assert.equal(readFileSync(join(other, "bin", "package.json"), "utf-8"), readFileSync(join(root, "bin", "package.json"), "utf-8"));
+});
+
 test("re-running init from the INSTALLED CLI is a clean no-op rewire (self-copy guard)", () => {
 	const { home, root, env } = t();
 	const r1 = spawnSync(process.execPath, [CLI, "init", "--harnesses=claude-code,codex,opencode", "--yes"], { env, encoding: "utf-8" });
