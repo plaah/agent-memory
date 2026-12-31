@@ -12,35 +12,34 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const FRONTMATTER = /^---\n([\s\S]*?)\n---/;
-const MODIFIED = /^\s*modified:\s*(\S+)\s*$/m;
+const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/;
+/** A date, or the ISO timestamp Claude Code stamps on its own memory files (the day is what counts). */
+const MODIFIED = /^\s*modified:\s*["']?(\d{4}-\d{2}-\d{2})(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?["']?\s*$/m;
 const VALID_UNTIL = /^\s*valid_until:\s*["']?(\d{4}-\d{2}-\d{2})["']?\s*$/m;
 /** A MEMORY.md index POINTER: a markdown link like `- [Title](file.md) — ...`. */
 const INDEX_ENTRY = /\]\(([\w.-]+\.md)\)/g;
 const TYPE_TAG = /type\/(project|reference|feedback|user)/;
 
+/** The text between the --- lines, or null. A BOM and CRLF line endings are what Windows editors write. */
+function frontmatter(content: string): string | null {
+	return content.match(FRONTMATTER)?.[1].replace(/\r\n/g, "\n") ?? null;
+}
+
 /** The memory type from frontmatter tags (type/project|reference|feedback|user), or null. */
 export function parseType(content: string): string | null {
-	const fm = content.match(FRONTMATTER);
-	if (!fm) return null;
-	const m = fm[1].match(TYPE_TAG);
-	return m ? m[1] : null;
+	return frontmatter(content)?.match(TYPE_TAG)?.[1] ?? null;
 }
 
 export function parseModified(content: string): string | null {
-	const fm = content.match(FRONTMATTER);
-	if (!fm) return null;
-	const m = fm[1].match(MODIFIED);
-	if (!m) return null;
-	return /^\d{4}-\d{2}-\d{2}$/.test(m[1]) ? m[1] : null;
+	return frontmatter(content)?.match(MODIFIED)?.[1] ?? null;
 }
 
 export function parseValidUntil(content: string): string | null {
-	return content.match(FRONTMATTER)?.[1].match(VALID_UNTIL)?.[1] ?? null;
+	return frontmatter(content)?.match(VALID_UNTIL)?.[1] ?? null;
 }
 
 export function parseSupersedes(content: string): string[] {
-	const fm = content.match(FRONTMATTER)?.[1];
+	const fm = frontmatter(content);
 	const m = fm?.match(/^[ \t]*supersedes:[ \t]*(.*)$/m);
 	if (!fm || !m) return [];
 	const inline = m[1].trim();

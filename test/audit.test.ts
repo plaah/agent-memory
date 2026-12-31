@@ -24,6 +24,28 @@ test("parseModified reads the frontmatter modified date, null when absent", () =
 	assert.equal(parseModified("---\nname: x\n---\nbody"), null);
 	assert.equal(parseModified("no frontmatter at all"), null);
 	assert.equal(parseModified(FM("not-a-date")), null);
+	assert.equal(parseModified(FM("2026-9-1")), null);
+	assert.equal(parseModified(FM("2026-09-14x")), null);
+});
+
+test("parseModified takes the day of a timestamp: Claude Code stamps its own memory files that way", () => {
+	for (const v of ["2026-09-14T09:53:12.105Z", "2026-09-14T09:53:12+08:00", '"2026-09-14"', "2026-09-14 09:53"]) {
+		assert.equal(parseModified(FM(v)), "2026-09-14", v);
+	}
+	// written by Claude Code 2.1.358: no tags, a session id, a full timestamp
+	const own = '---\nname: staging-db\ndescription: "The staging database"\nmetadata:\n  node_type: memory\n  type: project\n  originSessionId: 0000\n  modified: 2026-09-14T09:53:12.105Z\n---\n\nIt is called orchid-2.\n';
+	assert.deepEqual(auditMemory({ "staging-db.md": own }, "- [Staging DB](staging-db.md)", "2026-09-15").report[0].issues, []);
+});
+
+test("frontmatter is read with CRLF line endings and with a BOM", () => {
+	const lf = '---\nname: old\ntags:\n  - type/project\nmetadata:\n  modified: 2026-09-10\n  valid_until: "2026-09-12"\n  supersedes:\n    - older.md\n---\nbody\n';
+	for (const [how, text] of [["LF", lf], ["CRLF", lf.replaceAll("\n", "\r\n")], ["BOM", `\uFEFF${lf}`], ["BOM + CRLF", `\uFEFF${lf.replaceAll("\n", "\r\n")}`]]) {
+		assert.equal(parseType(text), "project", how);
+		assert.equal(parseModified(text), "2026-09-10", how);
+		assert.equal(parseValidUntil(text), "2026-09-12", how);
+		assert.deepEqual(parseSupersedes(text), ["older.md"], how);
+		assert.deepEqual([...inactiveTopics({ "old.md": text, "older.md": "x" }, "2026-09-14").keys()], ["old.md", "older.md"], how);
+	}
 });
 
 test("ageDays computes today-minus-modified; future dates are negative", () => {
