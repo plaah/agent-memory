@@ -35,6 +35,30 @@ test("normalizeSignature strips quote characters so quoting variants dedupe", ()
 	assert.deepStrictEqual(c, d);
 	assert.deepStrictEqual(a, "error: emfile: too many open files");
 });
+test("redact finds secrets under longer names, in JSON, URLs, flags and Basic auth", () => {
+	const S = "Zq9Xk2Lm7Pw4";
+	for (const text of [
+		`DB_PASSWORD=${S}`, `PGPASSWORD=${S}`, `GITHUB_TOKEN=${S}`, `export AWS_SECRET_ACCESS_KEY="${S}"`, `STRIPE_KEY=${S}`, `MYSQL_PWD=${S}`,
+		`client_secret: ${S}`, `dbPassword = '${S}'`, `accessToken: "${S}"`,
+		`{"password":"${S}","user":"me"}`, `{"access_token": "${S}"}`, `{\\"api_key\\":\\"${S}\\"}`, `{'secret': '${S}'}`,
+		`postgres://admin:${S}@db.example/x`, `https://x-access-token:${S}@github.com/a/b.git`, `Server=x;User Id=sa;Pwd=${S};`,
+		`curl -H "Authorization: Basic ${S}" https://example.com`, `authorization: token ${S}`, `{"Authorization":"Basic ${S}"}`,
+		`mysql --password ${S}`, `deploy --api-token ${S} --env prod`,
+		`gho_${S}${S}`, `github_pat_${S}_${S}`, `eyJhbGciOiJIUzI1NiJ9.${S}.${S}`, `-----BEGIN RSA PRIVATE KEY-----\n${S}\n-----END RSA PRIVATE KEY-----`,
+	]) assert.ok(!redact(text).includes(S), `${text} -> ${redact(text)}`);
+	// what surrounds a secret stays
+	assert.equal(redact(`postgres://admin:${S}@db/x refused`), "postgres://admin:<redacted>@db/x refused");
+	assert.equal(redact(`{"password":"${S}","user":"me"}`), '{"password":<redacted>,"user":"me"}');
+});
+
+test("redact leaves ordinary error text readable", () => {
+	for (const text of [
+		"SyntaxError: Unexpected token '}' in JSON at position 4", "error: password authentication failed for user app",
+		"used 1200 tokens: 128000 max_tokens=4096", "tokenizer: failed to load", "AuthError: login required", "OAuth: consent screen missing",
+		"PWD=/home/me/app OLDPWD=/home/me", "primary_key=True", "error: option --token\nis required", "http://localhost:3000/@scope/pkg", "-".repeat(20_000),
+	]) assert.equal(redact(text), text);
+});
+
 test("redact strips secrets from tails", () => {
 	assert.equal(redact("token=abc123 --password=hunter2"), "token=<redacted> --password=<redacted>");
 	assert.equal(redact("Authorization: Bearer xyz789"), "authorization: <redacted>");
