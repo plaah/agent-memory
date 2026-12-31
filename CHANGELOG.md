@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.1] — 2026-12-31
+
+### Security
+
+- **Expanded secret redaction (`redact()`):** redact compound/quoted secret keys (env vars like `DB_PASSWORD`, `GITHUB_TOKEN`, `AWS_SECRET_ACCESS_KEY`, JSON keys, connection strings), CLI secret flags (`--password`, `--api-token`), URL credentials, non-Bearer `Authorization` schemes (`Basic`, `Digest`, `Token`, `ApiKey`, `Negotiate`), PEM private keys, and additional token literals (GitHub, npm, Google API keys, JWTs) before persisting failure output to scratchpads, handoffs, or debug logs (#22).
+
+### Fixed
+
+- **Codex `config.toml` MCP wiring & auto-repair:** prevent `# BEGIN agent-memory` from prefix-colliding with `# BEGIN agent-memory-mcp`, preserve user-added tables and newlines around our block, auto-repair configs damaged by `0.5.0` (and report them in `doctor`), and leave hand-written `[mcp_servers.agent-memory]` entries untouched (#16).
+- **Claude Code failure capture (`PostToolUseFailure`):** wire `PostToolUseFailure` for `Bash|PowerShell` (since `PostToolUse` only fires on success), migrate existing installs off the old `PostToolUse` capture hook while preserving user hooks, and parse exit codes/output/timeouts from real payloads (#17).
+- **Claude Code memory migration guard:** resolve harnesses before migrating `~/.claude/projects/*/memory`, only migrate when wiring `claude-code`, and report conflicts without aborting `init` (#18).
+- **Session-start context priority & 10k limit:** print memory context before the audit report and trim the audit to stay within Claude Code's 10,000-character hook output limit so stale-file lists never push `NOW.md` / `MEMORY.md` out of context (#19).
+- **Audit frontmatter compatibility:** accept UTF-8 BOM, CRLF line endings (Windows editors), and full ISO timestamps in `metadata.modified` (#20).
+- **Installed CLI ESM compatibility on older Node 20/22:** copy `package.json` into `~/.agent-memory/bin/` so Node 20.0–20.18 and 22.0–22.6 recognize `cli.js` as an ES module (#21).
+
+### Docs
+
+- Added global npm install (`npm i -g @plaah/agent-memory`) alongside `npx` in `README.md` (#15).
+
 ## [0.5.0] — 2026-12-27
 
 ### Added

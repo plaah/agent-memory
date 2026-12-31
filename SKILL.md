@@ -7,7 +7,7 @@ description: Install and wire shared persistent agent memory (agent-memory) so p
 
 Install agent-memory, which gives pi, Claude Code, Codex, opencode, and Antigravity one shared per-project markdown memory home at `~/.agent-memory/projects/<slug>/memory` (`AGENT_MEMORY_HOME` overrides the root).
 
-Tag used here: `#v0.5.0`.
+Tag used here: `#v0.5.1`.
 
 ## 1. Prerequisites (version-guard first)
 
@@ -25,15 +25,15 @@ Detect which harnesses exist by config dirs: `~/.claude` (claude-code), `~/.code
 Run init — ALWAYS with `--yes` and an explicit `--harnesses=` list. NEVER run a bare `init`: interactive prompts get EOF on non-TTY stdin and silently wire nothing.
 
 ```sh
-npx github:plaah/agent-memory#v0.5.0 init --harnesses=claude-code,codex,opencode,antigravity --yes
+npx github:plaah/agent-memory#v0.5.1 init --harnesses=claude-code,codex,opencode,antigravity --yes
 ```
 
-(Adjust the `--harnesses=` list to the detected ones. Pi installs separately via `pi install git:github.com/plaah/agent-memory@v0.5.0`.)
+(Adjust the `--harnesses=` list to the detected ones. Pi installs separately via `pi install git:github.com/plaah/agent-memory@v0.5.1`.)
 
 ## 3. Verify
 
 ```sh
-npx github:plaah/agent-memory#v0.5.0 doctor   # expect exit 0
+npx github:plaah/agent-memory#v0.5.1 doctor   # expect exit 0
 ```
 
 Treat exit 1 as an incomplete install: report which harness failed from the doctor output and the likely cause; do not declare success. Later, re-running `node ~/.agent-memory/bin/cli.js doctor` avoids the network entirely.

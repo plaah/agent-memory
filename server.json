@@ -3,7 +3,7 @@
   "name": "io.github.plaah/agent-memory",
   "title": "Agent Memory",
   "description": "Shared local-first Markdown working memory & sub-ms MCP server for Claude Code, Codex, opencode, Antigravity, and pi.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "repository": {
     "url": "https://github.com/plaah/agent-memory",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "@plaah/agent-memory",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "transport": {
         "type": "stdio"
       },

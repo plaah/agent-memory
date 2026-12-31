@@ -44,7 +44,7 @@ npm i -g @plaah/agent-memory
 agent-memory init --harnesses=claude-code,codex,opencode,antigravity --yes --mcp
 ```
 
-*(You can also install directly from a GitHub release tag: `npx github:plaah/agent-memory#v0.5.0 init ...`)*
+*(You can also install directly from a GitHub release tag: `npx github:plaah/agent-memory#v0.5.1 init ...`)*
 
 > **Non-TTY note:** Always pass `--harnesses=...` and `--yes` in scripts or agent sessions; interactive prompts read EOF on non-TTY stdin.
 
@@ -53,7 +53,7 @@ Once installed, the CLI is copied to `~/.agent-memory/bin/cli.js`, so you can ru
 ### pi
 
 ```sh
-pi install git:github.com/plaah/agent-memory@v0.5.0
+pi install git:github.com/plaah/agent-memory@v0.5.1
 # or from a local clone:
 pi install /path/to/agent-memory
 ```
@@ -236,7 +236,7 @@ npx @plaah/agent-memory remove --harnesses=codex  # un-wire just one
 
 ## Known Limitations & FAQ
 
-- **How do I share memory between Claude Code, Codex, opencode, Antigravity, and pi?** Run `npx github:plaah/agent-memory#v0.5.0 init --harnesses=claude-code,codex,opencode,antigravity --yes --mcp` (and `pi install git:github.com/plaah/agent-memory@v0.5.0` for pi). Every harness is wired to the same `~/.agent-memory/projects/<slug>/memory` directory (canonicalized to the git repo root, including worktrees).
+- **How do I share memory between Claude Code, Codex, opencode, Antigravity, and pi?** Run `npx github:plaah/agent-memory#v0.5.1 init --harnesses=claude-code,codex,opencode,antigravity --yes --mcp` (and `pi install git:github.com/plaah/agent-memory@v0.5.1` for pi). Every harness is wired to the same `~/.agent-memory/projects/<slug>/memory` directory (canonicalized to the git repo root, including worktrees).
 - **Does `agent-memory` require a vector database, embeddings model, or cloud API key?** No. It has zero runtime dependencies and uses section-aware BM25-lite + recency ranking over plain local Markdown files.
 - **How does it stay aligned with my own working memory as the project evolves?** Every topic file is a short Markdown note you can read and edit directly. `NOW.md` tracks active state, `valid_until` / `supersedes` retire outdated decisions automatically, and `agent-memory doctor` flags stale or unindexed files.
 - **Does it work on Windows, macOS, and Linux?** Yes — both POSIX (`install.sh`) and native Windows (`install.ps1`, Windows-safe locking, path canonicalization, and CI matrix on `ubuntu-latest` + `windows-latest`) are supported.

@@ -1,6 +1,6 @@
 {
   "name": "@plaah/agent-memory",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "mcpName": "io.github.plaah/agent-memory",
   "license": "MIT",
   "description": "One shared markdown memory home for pi, Claude Code, Codex, opencode, and Antigravity — install, audit, and migrate wiring",
